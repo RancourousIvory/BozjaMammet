@@ -5,19 +5,20 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Interface.Windowing;
+using RancourousIvory.Theme;
 
 namespace BozjaMammet;
 
 /// <summary>
 /// Small borderless widget: rank and mettle, the top few recommendations, and a loadout card after a job change.
 /// </summary>
-public sealed class Widget : Window
+public sealed class Widget : ThemedWindow
 {
-    public static readonly Vector4 Green = new(0.45f, 0.85f, 0.45f, 1f);
-    public static readonly Vector4 Amber = new(1f, 0.75f, 0.3f, 1f);
-    public static readonly Vector4 Red = new(1f, 0.45f, 0.4f, 1f);
-    public static readonly Vector4 Grey = new(0.65f, 0.65f, 0.65f, 1f);
-    public static readonly Vector4 Gold = new(0.95f, 0.8f, 0.45f, 1f);
+    public static readonly Vector4 Green = MammetTheme.Good;
+    public static readonly Vector4 Amber = MammetTheme.Warn;
+    public static readonly Vector4 Red = MammetTheme.Bad;
+    public static readonly Vector4 Grey = MammetTheme.Muted;
+    public static readonly Vector4 Gold = MammetTheme.Accent;
 
     private const ImGuiWindowFlags BaseFlags =
         ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.AlwaysAutoResize |
@@ -74,6 +75,7 @@ public sealed class Widget : Window
 
     public override void PreDraw()
     {
+        base.PreDraw();
         Flags = BaseFlags;
         if (plugin.Config.WidgetLocked)
             Flags |= ImGuiWindowFlags.NoMove;
@@ -139,6 +141,6 @@ public sealed class Widget : Window
         AdviceKind.Now => Green,
         AdviceKind.Relic when a.Title.EndsWith("ready to upgrade") => Green,
         AdviceKind.Story or AdviceKind.Relic => Amber,
-        _ => new Vector4(1f, 1f, 1f, 1f),
+        _ => MammetTheme.Text,
     };
 }

@@ -3,11 +3,12 @@ using System.Linq;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Windowing;
+using RancourousIvory.Theme;
 
 namespace BozjaMammet;
 
 /// <summary>/bozja window: what to do next, the story roadmap, relics, Lost Actions, loadouts, the collection checklist and settings.</summary>
-public sealed class MainWindow : Window
+public sealed class MainWindow : ThemedWindow
 {
     private readonly Plugin plugin;
     private bool openSettings;
@@ -156,7 +157,7 @@ public sealed class MainWindow : Window
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
                 var mine = job == s.Job;
-                ImGui.TextColored(mine ? Widget.Gold : s.Level80Jobs.Contains(job) ? new Vector4(1, 1, 1, 1) : Widget.Grey, job);
+                ImGui.TextColored(mine ? Widget.Gold : s.Level80Jobs.Contains(job) ? MammetTheme.Text : Widget.Grey, job);
                 ImGui.TableNextColumn();
                 ImGui.ProgressBar((r.Stage + 1) / 6f, new Vector2(-1, 0), $"{r.Stage + 1}/6");
                 ImGui.TableNextColumn();
@@ -261,7 +262,7 @@ public sealed class MainWindow : Window
                     continue;
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
-                ImGui.TextColored(s.Cache == null ? new Vector4(1, 1, 1, 1) : n > 0 ? Widget.Green : Widget.Amber, a.Name);
+                ImGui.TextColored(s.Cache == null ? MammetTheme.Text : n > 0 ? Widget.Green : Widget.Amber, a.Name);
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(a.Fragment == "" ? "?" : a.Fragment);
                 if (ImGui.IsItemHovered())
