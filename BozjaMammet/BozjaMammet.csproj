@@ -1,0 +1,7 @@
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+  <PropertyGroup>
+    <Version>0.1.0.0</Version>
+    <Description>Bozja and Zadnor guide: what to do next, loadouts for your job, and a checklist of everything to collect.</Description>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+</Project>
