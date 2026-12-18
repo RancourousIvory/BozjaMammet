@@ -26,6 +26,7 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static IDataManager DataManager { get; private set; } = null!;
     [PluginService] internal static IUnlockState UnlockState { get; private set; } = null!;
     [PluginService] internal static IGameInventory GameInventory { get; private set; } = null!;
+    [PluginService] internal static IChatGui ChatGui { get; private set; } = null!;
     [PluginService] internal static IAddonLifecycle AddonLifecycle { get; private set; } = null!;
 
     /// <summary>Lost Finds Cache windows (ui/uld/MYCItemBox.uld, MYCItemMySet.uld).</summary>
@@ -36,6 +37,9 @@ public sealed class Plugin : IDalamudPlugin
 
     /// <summary>Catches anything no event reported.</summary>
     private static readonly TimeSpan FallbackInterval = TimeSpan.FromSeconds(60);
+
+    /// <summary>The fallback while you're outside the Bozja zones with nothing but the server info bar showing.</summary>
+    private static readonly TimeSpan IdleFallbackInterval = TimeSpan.FromMinutes(10);
 
     /// <summary>Inventory events come in bursts; wait this long after the first before reading.</summary>
     private static readonly TimeSpan Debounce = TimeSpan.FromMilliseconds(500);
@@ -48,6 +52,9 @@ public sealed class Plugin : IDalamudPlugin
 
     /// <summary>Recommendations from the latest read, best first.</summary>
     public List<Advice> Advice { get; private set; } = new();
+
+    /// <summary>Progress, relic status and loadouts worked out from the latest read.</summary>
+    public Derived Derived { get; }
 
     private readonly WindowSystem windows = new("BozjaMammet");
     private readonly MainWindow mainWindow;
@@ -69,6 +76,7 @@ public sealed class Plugin : IDalamudPlugin
         Config = PluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
         Data = new BozjaData(new DalamudSheets(DataManager));
         State = new GameState(Data, Config);
+        Derived = new Derived(Data, () => State.Snapshot);
         Log.Information($"Bozja Mammet: {Data.Story.Count} story quests, {Data.Relics.Count} relic items, {Data.LostActions.Count} Lost Actions, {Data.Collectibles.Count} collectibles");
 
         mainWindow = new MainWindow(this);
@@ -131,13 +139,29 @@ public sealed class Plugin : IDalamudPlugin
     private void OnLogin() => Request(ReadParts.All);
     private void OnUnlock(Lumina.Excel.RowRef rowRef) => Request(ReadParts.Unlocks | ReadParts.Achievements);
     private void OnLevelChanged(uint classJobId, uint level) => Request(ReadParts.Progress);
-    private void OnInventoryChanged(IReadOnlyCollection<Dalamud.Game.Inventory.InventoryEventArgTypes.InventoryEventArgs> events) => Request(ReadParts.Progress);
-    private void OnCacheAddon(AddonEvent type, AddonArgs args) => Request(ReadParts.Cache);
+    private void OnInventoryChanged(IReadOnlyCollection<Dalamud.Game.Inventory.InventoryEventArgTypes.InventoryEventArgs> events)
+    {
+        foreach (var e in events)
+            if (Data.TrackedItems.Contains(e.Item.BaseItemId))
+            {
+                Request(ReadParts.Progress);
+                return;
+            }
+    }
+
+    private void OnCacheAddon(AddonEvent type, AddonArgs args)
+    {
+        State.CacheWindowSeen();
+        Request(ReadParts.Cache);
+    }
+
+    /// <summary>In a Bozja zone, or showing something that needs current numbers. Otherwise reads are kept rare.</summary>
+    private bool Active => State.Zone != Zone.Elsewhere || mainWindow.IsOpen || (Config.ShowWidget && !Config.WidgetOnlyInBozja);
 
     /// <summary>Quests complete at the end of a quest event or cutscene, and Dalamud has no quest-complete event.</summary>
     private void OnConditionChange(ConditionFlag flag, bool value)
     {
-        if (!value && flag is ConditionFlag.OccupiedInQuestEvent or ConditionFlag.OccupiedInCutSceneEvent
+        if (!value && Active && flag is ConditionFlag.OccupiedInQuestEvent or ConditionFlag.OccupiedInCutSceneEvent
                 or ConditionFlag.WatchingCutscene or ConditionFlag.OccupiedInEvent or ConditionFlag.BoundByDuty)
             Request(ReadParts.Progress | ReadParts.Achievements);
     }
@@ -153,7 +177,9 @@ public sealed class Plugin : IDalamudPlugin
     private void OnTerritoryChanged(uint territory)
     {
         Request(ReadParts.Progress | ReadParts.Field);
-        Config.Save(); // keeps the last mettle read when leaving the field
+        // State.Zone is still the zone you're leaving: keep the last mettle read there.
+        if (State.Zone is Zone.SouthernFront or Zone.Zadnor)
+            Config.Save();
         if (Config.LoadoutOnJobChange && territory is BozjaData.SouthernFront or BozjaData.Zadnor
                 or BozjaData.Delubrum or BozjaData.DelubrumSavage)
             widget.ShowLoadoutCard(PlayerState.ClassJob.RowId);
@@ -164,36 +190,42 @@ public sealed class Plugin : IDalamudPlugin
         if (!ClientState.IsLoggedIn)
         {
             dtrEntry.Shown = false;
+            if (State.ContentId != 0)
+            {
+                State.Clear();
+                Advice = new();
+                lastFieldSignature = "";
+                lastFull = DateTime.MinValue;
+            }
             return;
         }
 
         var now = DateTime.UtcNow;
         var parts = ReadParts.None;
-        var reasons = new List<string>();
         var fromEvents = pending != ReadParts.None && now - pendingSince >= Debounce ? pending : ReadParts.None;
-        if (fromEvents != ReadParts.None)
-        {
-            parts |= fromEvents;
-            reasons.Add($"event ({fromEvents})");
-        }
+        parts |= fromEvents;
         var inField = State.Zone is Zone.SouthernFront or Zone.Zadnor;
         if (inField && now - lastField >= FieldInterval)
             parts |= ReadParts.Field | ReadParts.Cache;
-        if (now - lastFull >= FallbackInterval)
-        {
+        var fallback = now - lastFull >= (Active ? FallbackInterval : IdleFallbackInterval);
+        if (fallback)
             parts |= ReadParts.All;
-            reasons.Add("60 s fallback");
-        }
-        if (State.AchievementListJustLoaded)
-        {
+        var achievementsLoaded = State.AchievementListJustLoaded;
+        if (achievementsLoaded)
             parts |= ReadParts.Achievements;
-            reasons.Add("achievement list loaded");
-        }
         if (parts == ReadParts.None)
             return;
 
+        var reasons = new List<string>();
+        if (fromEvents != ReadParts.None)
+            reasons.Add($"event ({fromEvents})");
+        if (fallback)
+            reasons.Add("fallback");
+        if (achievementsLoaded)
+            reasons.Add("achievement list loaded");
+
         // Anything other than the routine field poll rebuilds the advice; the field poll only when what it saw changed.
-        var rebuild = fromEvents != ReadParts.None || reasons.Count > 0;
+        var rebuild = reasons.Count > 0;
         if (parts.HasFlag(ReadParts.Field))
             lastField = now;
         if (parts == ReadParts.All)
@@ -204,7 +236,10 @@ public sealed class Plugin : IDalamudPlugin
         try
         {
             if (!State.Read(parts, now))
+            {
+                Request(parts); // the character isn't loaded yet: ask again shortly
                 return;
+            }
             ReadCount++;
             if (reasons.Count > 0)
                 LastReadReason = string.Join(", ", reasons);
@@ -227,6 +262,12 @@ public sealed class Plugin : IDalamudPlugin
             readFailed = true;
         }
 
+        UpdateServerInfoBar();
+    }
+
+    /// <summary>Redraws the server info bar entry from the latest read (after a read, or when its setting changes).</summary>
+    public void UpdateServerInfoBar()
+    {
         var s = State.Snapshot;
         dtrEntry.Shown = Config.ShowServerInfoBar && State.Valid && (s.Rank != null || s.QuestDone(69370));
         if (dtrEntry.Shown)
@@ -247,10 +288,18 @@ public sealed class Plugin : IDalamudPlugin
         {
             Config.ShowWidget = !Config.ShowWidget;
             Config.Save();
+            ChatGui.Print(!Config.ShowWidget ? "Widget hidden."
+                : Config.WidgetOnlyInBozja && State.Zone == Zone.Elsewhere ? "Widget on. It shows in Gangos, the Southern Front, Zadnor and Delubrum Reginae; you can change that in /bozja, Settings."
+                : "Widget on.", "Bozja Mammet");
             return;
         }
         if (a.Equals("loadout", StringComparison.OrdinalIgnoreCase))
         {
+            if (!Data.JobAbbr.ContainsKey(PlayerState.ClassJob.RowId))
+            {
+                ChatGui.Print("Switch to a combat job to see its loadout.", "Bozja Mammet");
+                return;
+            }
             widget.ShowLoadoutCard(PlayerState.ClassJob.RowId, sticky: true);
             return;
         }

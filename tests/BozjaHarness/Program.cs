@@ -42,6 +42,12 @@ var pinned = new (uint Id, string Name)[]
 foreach (var (id, name) in pinned)
     Check(data.QuestNames.GetValueOrDefault(id) == name, $"quest {id} is \"{name}\" ({data.QuestNames.GetValueOrDefault(id) ?? "missing"})");
 
+// Rank from the mettle the game asks for, read per rank or cumulative. 1,100 fits ranks 2 and 3, so the level decides.
+Check(Enumerable.Range(1, 24).All(r => BozjaData.ResolveRank((uint)BozjaData.MettleForNext[r], (uint)r, null) == r), "rank resolves from per-rank mettle");
+Check(Enumerable.Range(1, 24).All(r => BozjaData.ResolveRank((uint)BozjaData.MettleCap[r], (uint)r, null) == r), "rank resolves from cumulative mettle");
+Check(BozjaData.ResolveRank(1_100, 0, 2) == 2 && BozjaData.ResolveRank(1_100, 0, 3) == 3, "an ambiguous rank falls back to the remembered one");
+Check(BozjaData.ResolveRank(0, 25, null) == 25 && BozjaData.ResolveRank(0, 0, null) == null, "rank 25 comes from the level; nothing read gives no rank");
+
 // Every Lost Action name the loadouts mention must exist in the game data.
 var unknown = new SortedSet<string>();
 foreach (var (jobId, abbr) in data.JobAbbr)
@@ -113,6 +119,17 @@ Scenario("Sage at Gangos (no relic job)", new Snapshot
     QuestDone = done3.Contains, Level80Jobs = new[] { "PLD", "SGE", "BLM" }, Rank = 20,
     ItemCount = id => data.RelicById.TryGetValue(id, out var r) && r.Job == "PLD" && r.Stage == 5 ? 1 : 0,
 });
+
+var miner = new Snapshot
+{
+    Level = 60, Zone = Zone.Gangos, QuestDone = done3.Contains, Rank = 20, Level80Jobs = new[] { "PLD" },
+    Cache = lost, AchievementDone = id => id == BozjaData.AchNeverForgotten,
+};
+Scenario("Miner at Gangos (no combat job)", miner);
+var minerAdvice = Advisor.Build(data, miner);
+Check(minerAdvice.All(a => !a.Title.StartsWith(' ') && !a.Title.Contains("  ")), "no blank job names on a gatherer");
+Check(minerAdvice.All(a => !a.Title.StartsWith("Lost Actions in stock")), "Never Forgotten done: stock isn't presented as unfinished");
+Check(Advisor.Progress(data, miner).Any(p => p.Name == "Lost Actions unlocked" && p.Done == p.Total), "Never Forgotten done: Lost Actions count as complete");
 
 Console.WriteLine(fails == 0 ? "\nAll checks passed." : $"\n{fails} check(s) failed.");
 Environment.ExitCode = fails == 0 ? 0 : 1;

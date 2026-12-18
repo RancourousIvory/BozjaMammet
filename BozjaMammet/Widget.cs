@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Game.ClientState.Conditions;
@@ -31,6 +30,7 @@ public sealed class Widget : ThemedWindow
     private uint cardJob;
     private DateTime? cardUntilUtc;
     private bool cardSticky;
+    private bool cardCountdownPending;
 
     public Widget(Plugin plugin, MainWindow mainWindow) : base("Bozja Mammet###BozjaMammetWidget", BaseFlags)
     {
@@ -46,10 +46,18 @@ public sealed class Widget : ThemedWindow
     /// <summary>Shows the loadout card for a job (after a job change, entering the field, or '/bozja loadout').</summary>
     public void ShowLoadoutCard(uint classJobId, bool sticky = false)
     {
+        if (!plugin.Data.JobAbbr.ContainsKey(classJobId))
+        {
+            cardUntilUtc = null; // crafters and gatherers have no loadout
+            return;
+        }
         cardJob = classJobId;
+        if (!sticky && cardSticky && CardActive)
+            return; // '/bozja loadout' stays up until closed, now for the new job
         cardSticky = sticky;
-        var secs = plugin.Config.LoadoutCardSeconds;
-        cardUntilUtc = sticky || secs <= 0 ? DateTime.MaxValue : DateTime.UtcNow.AddSeconds(secs);
+        cardUntilUtc = DateTime.MaxValue;
+        // The countdown starts when the card is first seen, not during a loading screen or cutscene.
+        cardCountdownPending = !sticky && plugin.Config.LoadoutCardSeconds > 0;
     }
 
     private bool CardActive => cardUntilUtc is { } u && DateTime.UtcNow < u;
@@ -90,7 +98,8 @@ public sealed class Widget : ThemedWindow
         if (ImGui.IsItemHovered())
         {
             ImGui.SetTooltip("Click: open Bozja Mammet");
-            if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+            // On release and only without a drag, so moving the widget by its title doesn't open the window.
+            if (ImGui.IsMouseReleased(ImGuiMouseButton.Left) && ImGui.GetMouseDragDelta(ImGuiMouseButton.Left) == Vector2.Zero)
                 mainWindow.IsOpen = true;
         }
         if (s.Rank is { } r)
@@ -102,19 +111,24 @@ public sealed class Widget : ThemedWindow
 
         if (CardActive)
         {
+            if (cardCountdownPending && !Plugin.Condition[ConditionFlag.BetweenAreas] && !Plugin.Condition[ConditionFlag.BetweenAreas51])
+            {
+                cardCountdownPending = false;
+                cardUntilUtc = DateTime.UtcNow.AddSeconds(plugin.Config.LoadoutCardSeconds);
+            }
             ImGui.Separator();
             DrawCard(s);
         }
 
-        var advice = plugin.Advice.Take(Math.Max(1, plugin.Config.WidgetAdviceCount)).ToList();
-        if (advice.Count == 0)
+        var count = Math.Min(plugin.Advice.Count, Math.Max(1, plugin.Config.WidgetAdviceCount));
+        if (count == 0)
             return;
         ImGui.Separator();
-        foreach (var a in advice)
+        for (var i = 0; i < count; i++)
         {
+            var a = plugin.Advice[i];
             ImGui.TextColored(ColorOf(a), a.Title);
-            if (a.Detail != "" && ImGui.IsItemHovered())
-                ImGui.SetTooltip(a.Detail);
+            Ui.Tooltip(a.Detail);
         }
     }
 
@@ -123,7 +137,7 @@ public sealed class Widget : ThemedWindow
         var data = plugin.Data;
         var job = data.JobAbbr.GetValueOrDefault(cardJob, s.Job);
         var role = data.JobRole.GetValueOrDefault(cardJob, s.Role);
-        var lo = Loadouts.For(data, s, Loadouts.ContextFor(s.Zone), job, role);
+        var lo = plugin.Derived.Loadout(Loadouts.ContextFor(s.Zone), job, role);
 
         ImGui.TextColored(Gold, $"{job} loadout · {lo.Stage}");
         ImGui.SameLine();

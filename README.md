@@ -18,8 +18,8 @@ Everything is read-only. It reads the game's own state and never sends anything 
 | What | Where it comes from | When it's available |
 | --- | --- | --- |
 | Story and relic quests | QuestManager (quest-complete flags) | always |
-| Relic stage per job | weapons in your inventory, armoury and gear, plus the relic achievements (for weapons in the glamour dresser) | always (achievements: see below) |
-| Clusters, memories, coins, fragments | InventoryManager | always |
+| Relic stage per job | weapons in your inventory, armoury and gear, plus the relic achievements (for weapons in the glamour dresser). Retainers, saddlebags and the armoire aren't read | always (achievements: see below) |
+| Clusters, memories, fragments | InventoryManager | always |
 | Mounts, minions, emotes, hairstyles, orchestrion, cards, bardings, field records | Dalamud `IUnlockState` | always |
 | Resistance rank, mettle, holster, active CEs | `PublicContentBozja` | inside the Southern Front or Zadnor; rank and mettle are remembered per character |
 | Lost Finds Cache | `AgentMycItemBox` | after you open the cache once; remembered per character |
@@ -33,14 +33,14 @@ It doesn't poll constantly. Each part of the game state is read when something t
 
 | Part | Read when |
 | --- | --- |
-| Quests, item counts (clusters, memories, relic weapons), job levels | inventory changes, a quest event / cutscene / duty ends, zone change, job or level change |
+| Quests, item counts (clusters, memories, relic weapons), job levels | a tracked item, your zone, job or level changes; in a Bozja zone or with the window open, also when a quest event, cutscene or duty ends |
 | Mounts, emotes and other unlocks | Dalamud reports an unlock |
 | Lost Finds Cache | the cache or holster-set window opens or refreshes (`MYCItemBox`, `MYCItemMySet`) |
 | Achievements | the achievement list loads, an unlock is reported, or a quest/duty ends |
 | Rank, mettle, holster, CEs | every second, **only while you're in the Southern Front or Zadnor** (CE registration has no event and only lasts a minute) |
-| Everything | when you open the `/bozja` window, at login, and a 60-second fallback |
+| Everything | when you open the `/bozja` window, at login, and a fallback: every 60 seconds in a Bozja zone or with the window open, every 10 minutes otherwise |
 
-Inventory events are debounced by half a second. The recommendation list is only rebuilt after an event read, the fallback, or when a field poll saw something change. The Checks tab shows how many reads ran and why the last non-routine one did.
+Inventory events are debounced by half a second. The recommendation list is only rebuilt after an event read, the fallback, or when a field poll saw something change (while a CE is active, that includes its countdown). The Checks tab shows how many reads ran and why the last non-routine one did.
 
 ## Widget
 
@@ -56,20 +56,20 @@ Inventory events are debounced by half a second. The recommendation list is only
 3. **Story:** the next Save the Queen quest, with its rank gate.
 4. **Rank:** mettle left to the next rank and where to earn it.
 5. **Relic:** the next step for the job you're on, with materials on hand vs needed and where to farm them. When the job you're on has no relic (SGE, RPR, VPR, PCT), or it's finished, it points at your next level 80 job.
-6. **Lost Actions:** cheap cluster fragments for actions you're out of, actions missing from your job's loadout, progress toward all 99.
+6. **Lost Actions:** cheap cluster fragments for actions you're out of, actions missing from your job's loadout, how many of the 99 you have in stock.
 7. **Collection:** riding maps first, then the cheapest cluster purchase you can afford (or how many clusters you still need).
 8. **Achievements:** the next one in order (Castrum, the three Southern Front duels, Delubrum, Dalriada, Zadnor duels, Delubrum Savage, Suns of Bozja, Never Forgotten…).
 
 ## Window tabs
 
 - **Next:** every recommendation, plus a bar for everything in Save the Queen.
-- **Roadmap:** all 33 one-time quests by chapter, with rank gates.
+- **Roadmap:** all 34 one-time quests by chapter, with rank gates.
 - **Relic:** the 17 relic jobs × 6 stages, and materials on hand.
 - **Loadout:** pick a job (or follow yours) and a context: Field, Castrum, Delubrum, Dalriada, Delubrum Savage or Duels. Field advice changes with your rank (below 5, 5-7, 8-14, Zadnor).
 - **Lost Actions:** all 99 with fragment, cache and holster counts, plus every fragment's source and cluster price.
-- **Collection:** the checklist by category: mounts, minions, emotes, hairstyles, orchestrion, cards, bardings, other, 50 field records and 40 achievements.
+- **Collection:** the checklist by category: mounts, minions, emotes, hairstyles, orchestrion, cards, bardings, other, 50 field records and 45 achievements.
 - **CEs & duels:** active CEs, what each duel needs, every CE by zone.
-- **Settings** and **Checks** (raw reads, to confirm things in game).
+- **Settings** and **Checks** (raw reads, useful in a bug report).
 
 ## Language support
 
@@ -90,7 +90,7 @@ Custom repositories aren't reviewed by the Dalamud team. Only add repositories y
 
 ## Building from source
 
-1. Build: `dotnet build -c Release` in `BozjaMammet/` (needs the .NET 10 SDK and XIVLauncher installed).
+1. Build: `dotnet build BozjaMammet/BozjaMammet.csproj -c Release` from the root of your clone (needs the .NET 10 SDK and XIVLauncher installed).
 2. In game: `/xlsettings` → **Experimental** → **Dev Plugin Locations** → add
    the full path to `BozjaMammet\bin\Release\BozjaMammet.dll` in your clone → Save.
 3. `/xlplugins` → **Dev Tools** → **Installed Dev Plugins** → enable **Bozja Mammet**.
@@ -103,12 +103,12 @@ Push a version tag such as `v0.1.0.0`. The Release workflow builds the plugin wi
 
 ## Tests
 
-- `tests\BozjaHarness`: builds the tables from the installed game and runs the advisor on four made-up characters (new, mid Southern Front, late Zadnor, Sage). `dotnet run` in that folder.
+- `tests\BozjaHarness`: builds the tables from the installed game and runs the advisor on five made-up characters (new, mid Southern Front, late Zadnor, Sage, Miner). `dotnet run` in that folder.
 - `tests\Explore`: the game-data explorer used while designing (`dotnet run -- shops|find <name>|quest <name>|questlike <genre>|ce|lost|ach <text>`).
 
 ## Sources
 
-Loadout and job advice, with what each source contributed. Most of these date from 2021-2022 (Shadowbringers and Endwalker); the 2026 guide confirms the field picks still hold. Subtitles were downloaded with yt-dlp (no video) on 2026-11-23.
+Loadout and job advice, with what each source contributed. Most of these date from 2021-2022 (Shadowbringers and Endwalker); the 2026 guide confirms the field picks still hold.
 
 - **AbsoluteEse, "Absolute guide to efficient Bozja ranking: solo or in a party (2026)"** (youtube.com/watch?v=j4QlaHIeHyk): rank-by-rank field essences and actions, no mettle loss below rank 5, Red Choctober with Lost Reflect, Castrum/Delubrum/Dalriada picks, Black Mage can't use Ordained, healer Spellforge/Steelsting in Dalriada, A Seaside Story unlocks Delubrum Savage, all 50 field notes → Al-iklil mount.
 - **Cole Evyx, "Best Lost Actions and Essences combos"** (-eXvuZKce8w): Delubrum roles (two Rend Armor melee, one Flare Star, one Dervish per party, Elder + Cure IV party buff), White Mage Thin Air + Seraph Strike + Chainspell, Duelist + Honored Sacrifice, tank picks.

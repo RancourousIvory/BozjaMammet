@@ -10,7 +10,8 @@ public enum AdviceKind { Unlock, Now, Story, Rank, Relic, LostActions, Collect, 
 public sealed record Advice(int Priority, AdviceKind Kind, string Title, string Detail = "");
 
 /// <summary>Progress in one collection category.</summary>
-public sealed record CategoryProgress(string Name, int Done, int Total, bool Known = true)
+/// <param name="Counted">Part of the overall bar. Lost Action stock isn't: it goes down when you use them.</param>
+public sealed record CategoryProgress(string Name, int Done, int Total, bool Known = true, bool Counted = true)
 {
     public float Fraction => Total == 0 ? 1f : (float)Done / Total;
 }
@@ -48,7 +49,9 @@ public static class Advisor
         if (!s.QuestDone(BozjaData.ReturnToIvaliceEnd))
             list.Add(new Advice(0, AdviceKind.Unlock, "Finish the Return to Ivalice raids",
                 "\"Hail to the Queen\" needs \"The City of Lost Angels\" (after The Orbonne Monastery)."));
-        if (s.Job == "BLU")
+        if (s.Job == "")
+            list.Add(new Advice(1, AdviceKind.Unlock, "Switch to a combat job", "Bozja needs a combat job at level 71 or higher, and the relic quests need 80."));
+        else if (s.Job == "BLU")
             list.Add(new Advice(1, AdviceKind.Unlock, "Switch off Blue Mage", "Blue Mage can't deploy to Bozja or Zadnor."));
         else if (s.Level is > 0 and < 71)
             list.Add(new Advice(1, AdviceKind.Unlock, $"{s.Job} is level {s.Level}", "Bozja needs level 71, and the relic quests need 80."));
@@ -194,13 +197,13 @@ public static class Advisor
     public static RelicStatus RelicFor(BozjaData data, Snapshot s, string job)
     {
         var stage = -1;
-        foreach (var r in data.Relics.Where(r => r.Job == job && !r.Shield))
+        foreach (var r in data.RelicWeaponsByJob[job])
             if (r.Stage > stage && s.ItemCount(r.ItemId) > 0)
                 stage = r.Stage;
         foreach (var ((j, st), ach) in data.RelicAchievements)
             if (j == job && st > stage && s.AchievementDone(ach) == true)
                 stage = st;
-        string? Name(int st) => data.Relics.FirstOrDefault(r => r.Job == job && r.Stage == st && !r.Shield)?.Name;
+        string? Name(int st) => data.RelicWeaponsByJob[job].FirstOrDefault(r => r.Stage == st)?.Name;
         return new RelicStatus(job, stage, stage >= 0 ? Name(stage) : null, stage < 5 ? Name(stage + 1) : null);
     }
 
@@ -263,13 +266,16 @@ public static class Advisor
         if (cheap != null && s.ItemCount(data.Cluster) >= cheap.ClusterCost)
             list.Add(new Advice(5, AdviceKind.LostActions, $"Buy a Forgotten Fragment of {cheap.Name} ({cheap.ClusterCost} cluster{(cheap.ClusterCost == 1 ? "" : "s")})",
                 $"You're out of {string.Join(", ", cheap.Grants.Where(g => data.LostByName.TryGetValue(g, out var a) && s.CacheCount(a.Row) == 0))}."));
-        var lo = Loadouts.For(data, s, Loadouts.ContextFor(s.Zone));
-        if (lo.Missing.Count > 0)
-            list.Add(new Advice(6, AdviceKind.LostActions, $"{lo.Missing.Count} Lost Action{(lo.Missing.Count == 1 ? "" : "s")} missing for your {s.Job} loadout",
-                string.Join("\n", lo.Missing.Take(4))));
-        if (have < data.LostActions.Count)
-            list.Add(new Advice(9, AdviceKind.LostActions, $"Lost Actions in cache: {have}/{data.LostActions.Count}",
-                "Never Forgotten needs every one unlocked. See the Lost Actions tab for where each fragment drops."));
+        if (s.Job != "")
+        {
+            var lo = Loadouts.For(data, s, Loadouts.ContextFor(s.Zone));
+            if (lo.Missing.Count > 0)
+                list.Add(new Advice(6, AdviceKind.LostActions, $"{lo.Missing.Count} Lost Action{(lo.Missing.Count == 1 ? "" : "s")} missing for your {s.Job} loadout",
+                    string.Join("\n", lo.Missing.Take(4))));
+        }
+        if (have < data.LostActions.Count && s.AchievementDone(BozjaData.AchNeverForgotten) != true)
+            list.Add(new Advice(9, AdviceKind.LostActions, $"Lost Actions in stock: {have}/{data.LostActions.Count}",
+                "The kinds in your cache right now. The achievement Never Forgotten counts every kind you've ever unlocked, so you may be further along than this. See the Lost Actions tab for where each fragment drops."));
     }
 
     private static void Collect(BozjaData data, Snapshot s, List<Advice> list)
@@ -334,15 +340,17 @@ public static class Advisor
         };
         var relics = data.RelicJobs.Select(j => RelicFor(data, s, j)).ToList();
         p.Add(new("Relic steps (all jobs)", relics.Sum(r => r.Stage + 1), relics.Count * 6));
-        p.Add(new("Lost Actions in cache", s.Cache == null ? 0 : data.LostActions.Count(a => s.CacheCount(a.Row) > 0), data.LostActions.Count, s.Cache != null));
+        p.Add(s.AchievementDone(BozjaData.AchNeverForgotten) == true
+            ? new("Lost Actions unlocked", data.LostActions.Count, data.LostActions.Count)
+            : new("Lost Actions in stock", s.Cache == null ? 0 : data.LostActions.Count(a => s.CacheCount(a.Row) > 0), data.LostActions.Count, s.Cache != null, Counted: false));
         p.Add(new("Resistance rank", s.Rank ?? 0, BozjaData.MaxRank, s.Rank != null));
         foreach (var cat in BozjaData.CollectibleCategories)
         {
-            var items = data.Collectibles.Where(c => c.Category == cat).ToList();
-            if (items.Count == 0)
+            var total = data.CollectiblesByCategory[cat].Count();
+            if (total == 0)
                 continue;
             var known = cat != "Achievements" || s.AchievementDone(2680) != null;
-            p.Add(new(cat, items.Count(c => IsDone(s, c)), items.Count, known));
+            p.Add(new(cat, data.CollectiblesByCategory[cat].Count(c => IsDone(s, c)), total, known));
         }
         return p;
     }

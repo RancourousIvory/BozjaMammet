@@ -17,6 +17,7 @@ public sealed class MainWindow : ThemedWindow
     private Role loadoutRole = Role.Other;
     private bool followJob = true;
     private LoadoutContext? loadoutContext;
+    private static readonly LoadoutContext[] Contexts = Enum.GetValues<LoadoutContext>();
 
     public MainWindow(Plugin plugin) : base("Bozja Mammet###BozjaMammetMain")
     {
@@ -43,17 +44,19 @@ public sealed class MainWindow : ThemedWindow
         if (!plugin.State.Valid)
         {
             ImGui.TextColored(Widget.Grey, "Log in to a character to see your Save the Queen progress.");
-            return;
         }
         if (!ImGui.BeginTabBar("tabs"))
             return;
-        Tab("Next", DrawNext);
-        Tab("Roadmap", DrawRoadmap);
-        Tab("Relic", DrawRelic);
-        Tab("Loadout", DrawLoadout);
-        Tab("Lost Actions", DrawLostActions);
-        Tab("Collection", DrawCollection);
-        Tab("CEs & duels", DrawCes);
+        if (plugin.State.Valid)
+        {
+            Tab("Next", DrawNext);
+            Tab("Roadmap", DrawRoadmap);
+            Tab("Relic", DrawRelic);
+            Tab("Loadout", DrawLoadout);
+            Tab("Lost Actions", DrawLostActions);
+            Tab("Collection", DrawCollection);
+            Tab("CEs & duels", DrawCes);
+        }
         var flags = openSettings ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None;
         openSettings = false;
         if (ImGui.BeginTabItem("Settings", flags))
@@ -61,7 +64,8 @@ public sealed class MainWindow : ThemedWindow
             DrawSettings();
             ImGui.EndTabItem();
         }
-        Tab("Checks", DrawChecks);
+        if (plugin.State.Valid)
+            Tab("Checks", DrawChecks);
         ImGui.EndTabBar();
     }
 
@@ -79,8 +83,7 @@ public sealed class MainWindow : ThemedWindow
 
     private void DrawNext()
     {
-        var p = Advisor.Progress(plugin.Data, S);
-        DrawOverall(p);
+        DrawOverall(plugin.Derived.Progress);
         ImGui.Separator();
         if (plugin.Advice.Count == 0)
         {
@@ -106,13 +109,13 @@ public sealed class MainWindow : ThemedWindow
 
     private static void DrawOverall(System.Collections.Generic.List<CategoryProgress> p)
     {
-        var known = p.Where(c => c.Known).ToList();
+        var known = p.Where(c => c.Known && c.Counted).ToList();
         var done = known.Sum(c => c.Done);
         var total = known.Sum(c => c.Total);
         ImGui.TextUnformatted("Everything in Save the Queen");
         ImGui.ProgressBar(total == 0 ? 0 : (float)done / total, new Vector2(-1, 0), $"{done}/{total}");
-        if (p.Any(c => !c.Known))
-            ImGui.TextColored(Widget.Grey, $"Not counted yet: {string.Join(", ", p.Where(c => !c.Known).Select(c => c.Name))}");
+        if (p.Any(c => !c.Known && c.Counted))
+            Ui.Wrapped(Widget.Grey, $"Not counted yet: {string.Join(", ", p.Where(c => !c.Known && c.Counted).Select(c => c.Name))}");
     }
 
     private void DrawRoadmap()
@@ -131,8 +134,7 @@ public sealed class MainWindow : ThemedWindow
             ImGui.TextColored(done ? Widget.Green : Widget.Grey, done ? "done" : "  -  ");
             ImGui.SameLine(50);
             ImGui.TextUnformatted(q.Name + (q.RankGate > 0 ? $"  (rank {q.RankGate})" : ""));
-            if (q.Hint != "" && ImGui.IsItemHovered())
-                ImGui.SetTooltip(q.Hint);
+            Ui.Tooltip(q.Hint);
         }
         ImGui.Spacing();
         ImGui.TextColored(Widget.Gold, "Repeatable");
@@ -143,7 +145,7 @@ public sealed class MainWindow : ThemedWindow
     {
         var data = plugin.Data;
         var s = S;
-        ImGui.TextWrapped("Relic materials drop on any job; the weapon doesn't need to be equipped. Stages read from items in your inventory, armoury and gear, plus relic achievements (for weapons in the glamour dresser).");
+        ImGui.TextWrapped("Relic materials drop on any job; the weapon doesn't need to be equipped. Stages read from items in your inventory, armoury and gear, plus relic achievements (for weapons in the glamour dresser). A weapon on a retainer, in your saddlebag or in the armoire isn't seen, so its job can show an earlier stage than you have.");
         if (ImGui.BeginTable("relic", 4, ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingStretchProp))
         {
             ImGui.TableSetupColumn("Job", ImGuiTableColumnFlags.WidthFixed, 50);
@@ -153,7 +155,7 @@ public sealed class MainWindow : ThemedWindow
             ImGui.TableHeadersRow();
             foreach (var job in data.RelicJobs)
             {
-                var r = Advisor.RelicFor(data, s, job);
+                var r = plugin.Derived.Relic(job);
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
                 var mine = job == s.Job;
@@ -178,11 +180,10 @@ public sealed class MainWindow : ThemedWindow
             {
                 var have = s.ItemCount(data.Id(n.Item));
                 ImGui.BulletText($"{n.Item}: {have}/{n.Need} per weapon ({have / Math.Max(1, n.Need)} weapon{(have / Math.Max(1, n.Need) == 1 ? "" : "s")} worth)");
-                if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip(n.Where);
+                Ui.Tooltip(n.Where);
             }
         }
-        ImGui.BulletText($"Final step one-time items: Compact Axle {Have("Compact Axle")}/30, Compact Spring {Have("Compact Spring")}/30, Battles for the Realm {Have("Battles for the Realm")}/30, Beyond the Rift {Have("Beyond the Rift")}/30, Bleak {Have("Bleak Memory of the Dying")}/30, Lurid {Have("Lurid Memory of the Dying")}/30");
+        Ui.Bullet($"Final step one-time items: Compact Axle {Have("Compact Axle")}/30, Compact Spring {Have("Compact Spring")}/30, Battles for the Realm {Have("Battles for the Realm")}/30, Beyond the Rift {Have("Beyond the Rift")}/30, Bleak {Have("Bleak Memory of the Dying")}/30, Lurid {Have("Lurid Memory of the Dying")}/30");
         ImGui.BulletText($"The Resistance Remembers: Haunting {Have("Haunting Memory of the Dying")}/18, Vexatious {Have("Vexatious Memory of the Dying")}/18");
     }
 
@@ -197,11 +198,10 @@ public sealed class MainWindow : ThemedWindow
             loadoutJob = s.Job;
             loadoutRole = s.Role;
         }
-        var jobs = data.JobAbbr.GroupBy(kv => kv.Value).Select(g => (Abbr: g.Key, Role: data.JobRole[g.First().Key])).Where(j => j.Role != Role.Other).OrderBy(j => j.Role).ThenBy(j => j.Abbr).ToList();
         ImGui.SetNextItemWidth(120);
         if (ImGui.BeginCombo("Job", loadoutJob))
         {
-            foreach (var j in jobs)
+            foreach (var j in data.LoadoutJobs)
                 if (ImGui.Selectable($"{j.Abbr}  ({j.Role})", j.Abbr == loadoutJob))
                 {
                     loadoutJob = j.Abbr;
@@ -212,22 +212,30 @@ public sealed class MainWindow : ThemedWindow
         }
         ImGui.SameLine();
         if (ImGui.Checkbox("Follow my job", ref followJob) && followJob)
+        {
             loadoutJob = s.Job;
+            loadoutRole = s.Role;
+        }
 
         var ctx = loadoutContext ?? Loadouts.ContextFor(s.Zone);
-        foreach (var c in Enum.GetValues<LoadoutContext>())
+        ImGui.SetNextItemWidth(300);
+        if (ImGui.BeginCombo("Content", loadoutContext == null ? $"Where I am: {Loadouts.ContextName(ctx)}" : Loadouts.ContextName(ctx)))
         {
-            if (ImGui.RadioButton(Loadouts.ContextName(c), ctx == c))
-                loadoutContext = c;
-            ImGui.SameLine();
+            if (ImGui.Selectable("Where I am", loadoutContext == null))
+                loadoutContext = null;
+            foreach (var c in Contexts)
+                if (ImGui.Selectable(Loadouts.ContextName(c), loadoutContext == c))
+                    loadoutContext = c;
+            ImGui.EndCombo();
         }
-        if (ImGui.SmallButton("Auto"))
-            loadoutContext = null;
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Pick the context from where you are.");
         ImGui.Separator();
 
-        var lo = Loadouts.For(data, s, ctx, loadoutJob, loadoutRole);
+        if (loadoutJob == "")
+        {
+            ImGui.TextColored(Widget.Grey, "Switch to a combat job, or pick one above.");
+            return;
+        }
+        var lo = plugin.Derived.Loadout(ctx, loadoutJob, loadoutRole);
         LoadoutView.DrawFull(lo, data, s);
     }
 
@@ -266,7 +274,7 @@ public sealed class MainWindow : ThemedWindow
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(a.Fragment == "" ? "?" : a.Fragment);
                 if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip(data.Fragments.FirstOrDefault(f => f.Name == a.Fragment)?.Source ?? "Source not on record.");
+                    Ui.Tooltip(data.Fragments.FirstOrDefault(f => f.Name == a.Fragment)?.Source ?? "Source not on record.");
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(s.Cache == null ? "?" : n.ToString());
                 ImGui.TableNextColumn();
@@ -282,9 +290,9 @@ public sealed class MainWindow : ThemedWindow
         foreach (var f in data.Fragments)
         {
             var have = s.ItemCount(f.ItemId);
-            ImGui.BulletText($"{f.Name}{(f.ClusterCost > 0 ? $" ({f.ClusterCost} cl)" : "")}{(have > 0 ? $" — {have} unappraised" : "")}: {f.Source}");
+            Ui.Bullet($"{f.Name}{(f.ClusterCost > 0 ? $" ({f.ClusterCost} cl)" : "")}{(have > 0 ? $" — {have} unappraised" : "")}: {f.Source}");
             if (f.Grants.Length > 0 && ImGui.IsItemHovered())
-                ImGui.SetTooltip(string.Join("\n", f.Grants));
+                Ui.Tooltip(string.Join("\n", f.Grants));
         }
     }
 
@@ -292,7 +300,7 @@ public sealed class MainWindow : ThemedWindow
     {
         var data = plugin.Data;
         var s = S;
-        var progress = Advisor.Progress(data, s);
+        var progress = plugin.Derived.Progress;
         DrawOverall(progress);
         if (ImGui.Checkbox("Hide collected", ref plugin.Config.HideCollected))
             plugin.Config.Save();
@@ -303,8 +311,8 @@ public sealed class MainWindow : ThemedWindow
         foreach (var p in progress)
         {
             var label = $"{p.Name}: {(p.Known ? $"{p.Done}/{p.Total}" : "not read yet")}###{p.Name}";
-            var items = data.Collectibles.Where(c => c.Category == p.Name).ToList();
-            if (items.Count == 0)
+            var items = data.CollectiblesByCategory[p.Name];
+            if (!items.Any())
             {
                 ImGui.TextUnformatted(label.Split("###")[0]);
                 continue;
@@ -320,8 +328,7 @@ public sealed class MainWindow : ThemedWindow
                 ImGui.SameLine(50);
                 var cost = c.Cost > 0 ? $"  [{c.Cost} {(c.CostItem == data.Cluster ? "clusters" : data.ItemName(c.CostItem))}]" : "";
                 ImGui.TextUnformatted(c.Name + cost + (c.Verified ? "" : "  (source unconfirmed)"));
-                if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip(c.Source);
+                Ui.Tooltip(c.Source);
             }
         }
     }
@@ -338,7 +345,7 @@ public sealed class MainWindow : ThemedWindow
         ImGui.Spacing();
         ImGui.TextColored(Widget.Gold, "Duels");
         foreach (var (duel, needs) in Advisor.DuelNeeds)
-            ImGui.BulletText($"{duel}: {needs}");
+            Ui.Bullet($"{duel}: {needs}");
         ImGui.Spacing();
         ImGui.TextColored(Widget.Gold, "Critical engagements");
         foreach (var g in data.Ces.GroupBy(c => c.Zadnor ? "Zadnor" : "Southern Front"))
@@ -380,7 +387,10 @@ public sealed class MainWindow : ThemedWindow
         }
         changed |= ImGui.Checkbox("Server info bar entry", ref c.ShowServerInfoBar);
         if (changed)
+        {
             c.Save();
+            plugin.UpdateServerInfoBar();
+        }
     }
 
     private void DrawChecks()
@@ -388,12 +398,12 @@ public sealed class MainWindow : ThemedWindow
         var st = plugin.State;
         var s = st.Snapshot;
         var mem = st.Memory;
-        ImGui.TextWrapped("Raw reads, to confirm Bozja Mammet understands the game. Anything marked unverified hasn't been checked in game yet.");
+        ImGui.TextWrapped("Raw reads, useful in a bug report.");
         ImGui.BulletText($"Character {mem.Name} ({st.ContentId:X}), territory {st.Territory} → {st.Zone}");
         ImGui.BulletText($"Job {s.Job} (ClassJob {s.ClassJobId}, {s.Role}) level {s.Level}; level 80+: {string.Join(" ", s.Level80Jobs)}");
-        ImGui.BulletText($"Field read: {st.FieldRead}. Mettle {st.RawMettle:N0}, needed {st.RawNeeded:N0}, director level {st.RawCurrentLevel} (unverified)");
-        ImGui.BulletText($"Rank from table match: {BozjaData.RankFromNeeded(st.RawNeeded)?.ToString() ?? "-"}; remembered rank {mem.Rank?.ToString() ?? "-"} (seen {(mem.RankSeenUtc is { } t ? Fmt.Ago(t) : "never")})");
-        ImGui.BulletText($"Holster bytes (index = Lost Action row, unverified): {string.Join(" ", st.RawHolster.Select((b, i) => (b, i)).Where(x => x.b > 0).Select(x => $"{x.i}:{x.b}"))}");
+        ImGui.BulletText($"Field read: {st.FieldRead}. Mettle {st.RawMettle:N0}, needed {st.RawNeeded:N0}, director level {st.RawCurrentLevel}");
+        ImGui.BulletText($"Rank from table match: {(BozjaData.RanksFromNeeded(st.RawNeeded) is { Count: > 0 } ranks ? string.Join(" or ", ranks) : "-")}; remembered rank {mem.Rank?.ToString() ?? "-"} (seen {(mem.RankSeenUtc is { } t ? Fmt.Ago(t) : "never")})");
+        ImGui.BulletText($"Holster bytes (index = Lost Action row): {string.Join(" ", st.RawHolster.Select((b, i) => (b, i)).Where(x => x.b > 0).Select(x => $"{x.i}:{x.b}"))}");
         ImGui.BulletText($"Cache entries read now: {st.CacheEntriesRead}; remembered {mem.Cache?.Count.ToString() ?? "none"} (seen {(mem.CacheSeenUtc is { } ct ? Fmt.Ago(ct) : "never")})");
         ImGui.BulletText($"Achievement list loaded: {Plugin.UnlockState.IsAchievementListLoaded}; remembered {mem.Achievements?.Count.ToString() ?? "none"} done");
         ImGui.BulletText($"Story quests done: {plugin.Data.Story.Count(q => s.QuestDone(q.Id))}/{plugin.Data.Story.Count}; clusters {s.ItemCount(plugin.Data.Cluster)}");

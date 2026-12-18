@@ -42,11 +42,14 @@ public sealed unsafe class GameState
     private Dictionary<uint, int>? holster;
     private readonly List<string> level80 = new();
     private bool achievementListWasLoaded;
+    private bool cacheWindowSeen;
+    private CharacterMemory memory = new();
 
     /// <summary>The snapshot the advisor and windows use (rebuilt after every read).</summary>
     public Snapshot Snapshot { get; private set; } = new();
 
-    public CharacterMemory Memory => config.Characters.TryGetValue(ContentId, out var m) ? m : config.Characters[ContentId] = new CharacterMemory();
+    /// <summary>What's remembered about this character. Only added to the config once there's Bozja data worth keeping.</summary>
+    public CharacterMemory Memory => memory;
 
     public GameState(BozjaData data, Configuration config)
     {
@@ -56,6 +59,34 @@ public sealed unsafe class GameState
 
     /// <summary>True when the achievement list just became readable (it loads when the Achievements window opens).</summary>
     public bool AchievementListJustLoaded => Plugin.UnlockState.IsAchievementListLoaded && !achievementListWasLoaded;
+
+    /// <summary>The Lost Finds Cache window opened, so its data belongs to the character that's logged in now.</summary>
+    public void CacheWindowSeen() => cacheWindowSeen = true;
+
+    /// <summary>Forgets the character on logout, so the next one never sees (or inherits) their data.</summary>
+    public void Clear()
+    {
+        Valid = false;
+        ContentId = 0;
+        Territory = 0;
+        Zone = Zone.Elsewhere;
+        ClassJobId = 0;
+        Level = 0;
+        FieldRead = false;
+        RawMettle = RawNeeded = RawCurrentLevel = 0;
+        Array.Clear(RawHolster);
+        CacheEntriesRead = 0;
+        Ces.Clear();
+        questsDone.Clear();
+        itemCounts.Clear();
+        unlocked.Clear();
+        level80.Clear();
+        holster = null;
+        achievementListWasLoaded = false;
+        cacheWindowSeen = false;
+        memory = new CharacterMemory();
+        Snapshot = new Snapshot();
+    }
 
     /// <summary>
     /// Reads the parts asked for, then rebuilds the snapshot. Returns false when not logged in.
@@ -72,6 +103,7 @@ public sealed unsafe class GameState
         if (ps->ContentId != ContentId)
         {
             ContentId = ps->ContentId;
+            memory = config.Characters.GetValueOrDefault(ContentId) ?? new CharacterMemory();
             parts = ReadParts.All; // another character: nothing read so far is theirs
         }
         var mem = Memory;
@@ -98,13 +130,19 @@ public sealed unsafe class GameState
             ReadUnlocks();
         if (parts.HasFlag(ReadParts.Field))
             save |= ReadField(mem, nowUtc);
-        if (parts.HasFlag(ReadParts.Cache))
+        // Elsewhere the agent may still hold an earlier character's cache, so it needs the window to have opened first.
+        if (parts.HasFlag(ReadParts.Cache) && (cacheWindowSeen || Zone != Zone.Elsewhere))
             save |= ReadCache(mem, nowUtc);
-        if (parts.HasFlag(ReadParts.Achievements) || AchievementListJustLoaded)
-            save |= ReadAchievements(mem, nowUtc);
+        var readAchievements = parts.HasFlag(ReadParts.Achievements) || AchievementListJustLoaded;
+        // Updated before the read, so a read that throws isn't retried every frame.
         achievementListWasLoaded = Plugin.UnlockState.IsAchievementListLoaded;
+        if (readAchievements)
+            save |= ReadAchievements(mem, nowUtc);
         if (save)
+        {
+            config.Characters[ContentId] = mem;
             config.Save();
+        }
 
         Snapshot = new Snapshot
         {
@@ -155,9 +193,9 @@ public sealed unsafe class GameState
         itemCounts.Clear();
         if (inv != null)
         {
-            foreach (var id in data.ItemIds.Values.Concat(data.Relics.Select(r => r.ItemId)).Distinct())
+            foreach (var id in data.TrackedItems)
             {
-                var n = inv->GetInventoryItemCount(id, false, true, true, 0) + inv->GetInventoryItemCount(id, true, true, true, 0);
+                var n = inv->GetInventoryItemCount(id, false, true, true, 0); // none of these can be high quality
                 if (n > 0)
                     itemCounts[id] = n;
             }
@@ -189,6 +227,9 @@ public sealed unsafe class GameState
         if (st == null)
             return false;
 
+        if (st->NeededExperience == 0 && st->CurrentExperience == 0 && pc->GetCurrentLevel() == 0)
+            return false; // not filled in yet: keep what's remembered
+
         FieldRead = true;
         RawMettle = st->CurrentExperience;
         RawNeeded = st->NeededExperience;
@@ -217,8 +258,7 @@ public sealed unsafe class GameState
             Ces.Add(new ActiveCe(e.DynamicEventId, name, state, (int)e.SecondsLeft, e.Participants, e.MaxParticipants));
         }
 
-        // Rank: prefer matching "mettle needed" against the rank table, then the director's level.
-        var rank = BozjaData.RankFromNeeded(RawNeeded) ?? (RawCurrentLevel is >= 1 and <= BozjaData.MaxRank ? (int)RawCurrentLevel : null);
+        var rank = BozjaData.ResolveRank(RawNeeded, RawCurrentLevel, mem.Rank);
         // Save on rank changes only; mettle ticks constantly in the field and is saved when you leave the zone.
         var save = (rank != null && rank != mem.Rank) || mem.MettleNeeded != RawNeeded;
         if (rank != null)
@@ -274,7 +314,7 @@ public sealed unsafe class GameState
             return false;
         mem.Achievements = done;
         mem.AchievementsSeenUtc = nowUtc;
-        return true;
+        return done.Count > 0 || config.Characters.ContainsKey(ContentId);
     }
 }
 

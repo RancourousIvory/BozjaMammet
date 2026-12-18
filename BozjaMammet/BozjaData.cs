@@ -17,7 +17,8 @@ public interface ISheets
 #if !BOZJA_HARNESS
 public sealed class DalamudSheets(IDataManager data) : ISheets
 {
-    public ExcelSheet<T> Sheet<T>() where T : struct, IExcelRow<T> => data.GetExcelSheet<T>();
+    // The tables match rows by their English text, whatever language the client runs in.
+    public ExcelSheet<T> Sheet<T>() where T : struct, IExcelRow<T> => data.GetExcelSheet<T>(Dalamud.Game.ClientLanguage.English);
 }
 #endif
 
@@ -97,15 +98,36 @@ public sealed class BozjaData
         return caps;
     }
 
-    /// <summary>The rank whose "mettle for next rank" (or cumulative cap) equals what the game says is needed.</summary>
-    public static int? RankFromNeeded(uint needed)
+    /// <summary>
+    /// The ranks whose "mettle for next rank" or cumulative cap equals what the game says is needed.
+    /// 1,100 fits two ranks: 300 + 800 to leave rank 2, or 1,100 to leave rank 3.
+    /// </summary>
+    public static List<int> RanksFromNeeded(uint needed)
     {
-        if (needed == 0)
-            return null;
-        for (var r = 1; r < MettleForNext.Length; r++)
-            if (MettleForNext[r] == needed || MettleCap[r] == needed)
-                return r;
-        return null;
+        var ranks = new List<int>();
+        if (needed != 0)
+            for (var r = 1; r < MettleForNext.Length; r++)
+                if (MettleForNext[r] == needed || MettleCap[r] == needed)
+                    ranks.Add(r);
+        return ranks;
+    }
+
+    /// <summary>
+    /// Resistance rank from the mettle needed, the director's level and the rank last remembered. One table match wins;
+    /// with two, the level picks between them, then the remembered rank. Without a match it's the level.
+    /// </summary>
+    public static int? ResolveRank(uint needed, uint level, int? remembered)
+    {
+        int? fromLevel = level is >= 1 and <= MaxRank ? (int)level : null;
+        var ranks = RanksFromNeeded(needed);
+        return ranks.Count switch
+        {
+            0 => fromLevel,
+            1 => ranks[0],
+            _ when fromLevel is { } l && ranks.Contains(l) => l,
+            _ when remembered is { } m && ranks.Contains(m) => m,
+            _ => ranks[^1],
+        };
     }
 
     public List<StoryQuest> Story { get; } = new();
@@ -114,6 +136,18 @@ public sealed class BozjaData
     public List<RelicItem> Relics { get; } = new();
     public Dictionary<uint, RelicItem> RelicById { get; } = new();
     public List<string> RelicJobs { get; } = new();
+
+    /// <summary>Weapons (no shields) by job, so a job's relic status doesn't scan every relic item.</summary>
+    public ILookup<string, RelicItem> RelicWeaponsByJob { get; }
+
+    /// <summary>Collectibles by category.</summary>
+    public ILookup<string, Collectible> CollectiblesByCategory { get; }
+
+    /// <summary>Combat jobs for the Loadout tab's list, by role then name.</summary>
+    public List<(string Abbr, Role Role)> LoadoutJobs { get; }
+
+    /// <summary>Every item id whose count matters, to skip inventory changes that don't concern Bozja.</summary>
+    public HashSet<uint> TrackedItems { get; }
 
     /// <summary>(job, stage) → the achievement for owning that stage (stages 0, 2, 4, 5 have one).</summary>
     public Dictionary<(string Job, int Stage), uint> RelicAchievements { get; } = new();
@@ -162,6 +196,12 @@ public sealed class BozjaData
         LoadLostActions(sheets);
         LoadCes(sheets);
         LoadCollectibles(sheets, items);
+
+        RelicWeaponsByJob = Relics.Where(r => !r.Shield).ToLookup(r => r.Job);
+        CollectiblesByCategory = Collectibles.ToLookup(c => c.Category);
+        LoadoutJobs = JobAbbr.GroupBy(kv => kv.Value).Select(g => (Abbr: g.Key, Role: JobRole[g.First().Key]))
+            .Where(j => j.Role != Role.Other).OrderBy(j => j.Role).ThenBy(j => j.Abbr).ToList();
+        TrackedItems = ItemIds.Values.Concat(Relics.Select(r => r.ItemId)).ToHashSet();
     }
 
     public uint Id(string itemName) => ItemIds.GetValueOrDefault(itemName);
@@ -408,7 +448,7 @@ public sealed class BozjaData
 
     private static IEnumerable<string> WantedItemNames() => new[]
     {
-        "Bozjan Cluster", "Bozjan Coin", "Bozjan Silver Coin", "Bozjan Gold Coin", "Bozjan Platinum Coin", "Bozjan Mythril Coin",
+        "Bozjan Cluster",
         "Tortured Memory of the Dying", "Sorrowful Memory of the Dying", "Harrowing Memory of the Dying", "Bitter Memory of the Dying",
         "Loathsome Memory of the Dying", "Haunting Memory of the Dying", "Vexatious Memory of the Dying", "Timeworn Artifact",
         "Raw Emotion", "Compact Axle", "Compact Spring", "Battles for the Realm", "Beyond the Rift",
