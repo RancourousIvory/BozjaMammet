@@ -1,0 +1,32 @@
+[
+  {
+    "Author": "RancourousIvory",
+    "Name": "Bozja Mammet",
+    "InternalName": "BozjaMammet",
+    "AssemblyVersion": "0.1.0.0",
+    "Description": "Reads your Save the Queen progress (quests, Resistance rank, mettle, relic weapons, Lost Actions, clusters, collectibles) and recommends what to do next in the Bozjan Southern Front and Zadnor. Shows Lost Action loadouts for the job you're on whenever you change jobs.",
+    "ApplicableVersion": "any",
+    "RepoUrl": "https://github.com/RancourousIvory/BozjaMammet",
+    "Tags": [
+      "bozja",
+      "zadnor",
+      "save the queen",
+      "relic",
+      "lost actions",
+      "guide"
+    ],
+    "DalamudApiLevel": 15,
+    "LoadRequiredState": 0,
+    "LoadSync": false,
+    "CanUnloadAsync": false,
+    "LoadPriority": 0,
+    "Punchline": "Your Save the Queen guide: what to do now, and everything left to collect.",
+    "AcceptsFeedback": true,
+    "DownloadLinkInstall": "https://github.com/RancourousIvory/BozjaMammet/releases/download/v0.1.0.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/RancourousIvory/BozjaMammet/releases/download/v0.1.0.0/latest.zip",
+    "DownloadLinkTesting": "https://github.com/RancourousIvory/BozjaMammet/releases/download/v0.1.0.0/latest.zip",
+    "IsHide": false,
+    "IsTestingExclusive": false,
+    "LastUpdate": 1797612387
+  }
+]
