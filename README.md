@@ -71,6 +71,10 @@ Inventory events are debounced by half a second. The recommendation list is only
 - **CEs & duels:** active CEs, what each duel needs, every CE by zone.
 - **Settings** and **Checks** (raw reads, to confirm things in game).
 
+## Language support
+
+English game clients only, for now. Want another language? [Open an issue](https://github.com/RancourousIvory/BozjaMammet/issues/new) and say which one you play in.
+
 ## Install
 
 Bozja Mammet isn't in the official Dalamud plugin list. Add its custom repository instead:
